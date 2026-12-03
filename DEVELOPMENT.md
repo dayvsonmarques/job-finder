@@ -40,8 +40,8 @@ All commit messages must be written in **English**, prefixed by the change type,
 
 ## Tech Stack
 
-- **Framework**: Next.js 14 (App Router)
-- **Language**: TypeScript
-- **Database**: SQLite via Prisma ORM
-- **Styling**: Tailwind CSS
+- **Framework**: Next.js 16 (App Router) + React 19
+- **Language**: TypeScript 6
+- **Database**: SQLite via Prisma ORM 7 (better-sqlite3 adapter)
+- **Styling**: Tailwind CSS 4
 - **Icons**: Lucide React

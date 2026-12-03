@@ -4,7 +4,6 @@ import {
   ExternalLink,
   MapPin,
   Building2,
-  GraduationCap,
   Clock,
   DollarSign,
   Award,

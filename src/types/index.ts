@@ -12,6 +12,9 @@ export interface Job {
   salary: string | null;
   tags: string | null;
   aiSummary: string | null;
+  matchScore: number | null;
+  matchedSkills: string | null;
+  missingSkills: string | null;
   postedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -27,6 +30,7 @@ export interface SearchConfig {
   location: string;
   intervalHours: number;
   enabledSources: string;
+  excludedStacks: string;
   lastSearchAt: string | null;
   isActive: boolean;
 }

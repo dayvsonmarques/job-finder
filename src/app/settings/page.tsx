@@ -1,21 +1,22 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { SEARCH_INTERVALS, JOB_SOURCES, ALL_SOURCE_KEYS, JobSourceKey } from "@/lib/constants";
+import { SEARCH_INTERVALS, JOB_SOURCES, ALL_SOURCE_KEYS, JobSourceKey, parseEnabledSources as parseSavedSources } from "@/lib/constants";
 import { SearchConfig } from "@/types";
-import { Save, Loader2, Settings, Clock, Sparkles, Key, CheckCircle2, XCircle } from "lucide-react";
+import { SELECTABLE_STACKS, parseExcludedStacks } from "@/lib/ats-match";
+import { Save, Loader2, Settings, Clock, Sparkles, Key, CheckCircle2, XCircle, Layers } from "lucide-react";
 import { clsx } from "clsx";
 
 interface ApiStatus {
   groq: boolean;
   rapidApi: boolean;
-  jooble: boolean;
+  adzuna: boolean;
   openai: boolean;
 }
 
 function parseEnabledSources(raw: string): Set<JobSourceKey> {
   if (!raw) return new Set(ALL_SOURCE_KEYS);
-  const parsed = raw.split(",").filter((k) => ALL_SOURCE_KEYS.includes(k as JobSourceKey)) as JobSourceKey[];
+  const parsed = parseSavedSources(raw);
   return parsed.length > 0 ? new Set(parsed) : new Set(ALL_SOURCE_KEYS);
 }
 
@@ -26,12 +27,14 @@ function serializeEnabledSources(sources: Set<JobSourceKey>): string {
 const SOURCE_DESCRIPTIONS: Record<JobSourceKey, string> = {
   OPENAI: "Busca vagas em tempo real na internet usando IA (requer OpenAI API Key)",
   JSEARCH: "LinkedIn, Indeed, Glassdoor e mais (requer RapidAPI Key)",
-  JOOBLE: "Catho, InfoJobs, Vagas.com, Indeed BR, Trabalha Brasil (requer Jooble API Key)",
+  GUPY: "Vagas de empresas brasileiras na Gupy (sem chave)",
+  ADZUNA: "Agregador de vagas no Brasil (requer ADZUNA_APP_ID e ADZUNA_APP_KEY)",
 };
 
 export default function SettingsPage() {
   const [config, setConfig] = useState<SearchConfig | null>(null);
   const [enabledSources, setEnabledSources] = useState<Set<JobSourceKey>>(new Set(ALL_SOURCE_KEYS));
+  const [excludedStacks, setExcludedStacks] = useState<Set<string>>(new Set());
   const [apiStatus, setApiStatus] = useState<ApiStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -44,6 +47,7 @@ export default function SettingsPage() {
     ]).then(([configData, statusData]) => {
       setConfig(configData);
       setEnabledSources(parseEnabledSources(configData.enabledSources));
+      setExcludedStacks(new Set(parseExcludedStacks(configData.excludedStacks)));
       setApiStatus(statusData);
       setLoading(false);
     });
@@ -56,6 +60,18 @@ export default function SettingsPage() {
         next.delete(key);
       } else {
         next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const toggleStack = (stack: string) => {
+    setExcludedStacks((prev) => {
+      const next = new Set(prev);
+      if (next.has(stack)) {
+        next.delete(stack);
+      } else {
+        next.add(stack);
       }
       return next;
     });
@@ -76,6 +92,7 @@ export default function SettingsPage() {
       body: JSON.stringify({
         ...config,
         enabledSources: serializeEnabledSources(enabledSources),
+        excludedStacks: Array.from(excludedStacks).join(","),
       }),
     });
     setSaving(false);
@@ -113,7 +130,7 @@ export default function SettingsPage() {
             {[
               { key: "openai" as const, label: "OpenAI Web Search", icon: true },
               { key: "rapidApi" as const, label: "JSearch (RapidAPI)" },
-              { key: "jooble" as const, label: "Jooble" },
+              { key: "adzuna" as const, label: "Adzuna" },
               { key: "groq" as const, label: "Groq IA", icon: true },
             ].map(({ key, label, icon }) => (
               <div key={key} className="flex items-center gap-2 text-sm">
@@ -132,9 +149,9 @@ export default function SettingsPage() {
               </div>
             ))}
           </div>
-          {(!apiStatus.openai || !apiStatus.rapidApi || !apiStatus.jooble || !apiStatus.groq) && (
+          {(!apiStatus.openai || !apiStatus.rapidApi || !apiStatus.adzuna || !apiStatus.groq) && (
             <p className="text-xs text-purple-600">
-              Configure as chaves no arquivo .env (OPENAI_API_KEY, RAPIDAPI_KEY, JOOBLE_API_KEY, GROQ_API_KEY) para habilitar todas as funcionalidades.
+              Configure as chaves no arquivo .env (OPENAI_API_KEY, RAPIDAPI_KEY, ADZUNA_APP_ID, ADZUNA_APP_KEY, GROQ_API_KEY) para habilitar todas as funcionalidades.
             </p>
           )}
         </div>
@@ -174,6 +191,47 @@ export default function SettingsPage() {
         </div>
 
         <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+              <Layers className="w-4 h-4" />
+              Stacks ({SELECTABLE_STACKS.length - excludedStacks.size}/{SELECTABLE_STACKS.length})
+            </label>
+            <button
+              onClick={() =>
+                setExcludedStacks((prev) => (prev.size === 0 ? new Set(SELECTABLE_STACKS) : new Set()))
+              }
+              className="text-xs text-blue-600 hover:text-blue-800 font-medium"
+            >
+              {excludedStacks.size === 0 ? "Desmarcar todas" : "Selecionar todas"}
+            </button>
+          </div>
+          <p className="text-xs text-gray-400 mb-3">
+            Desmarcadas contam contra a vaga no score ATS (como se não estivessem no seu currículo).
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {SELECTABLE_STACKS.map((stack) => {
+              const active = !excludedStacks.has(stack);
+              return (
+                <button
+                  key={stack}
+                  type="button"
+                  onClick={() => toggleStack(stack)}
+                  aria-pressed={active}
+                  className={clsx(
+                    "px-3 py-1 rounded-full border text-xs font-medium transition-colors",
+                    active
+                      ? "border-blue-500 bg-blue-50 text-blue-700"
+                      : "border-gray-200 text-gray-400 line-through hover:border-gray-300"
+                  )}
+                >
+                  {stack}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
           <div className="flex items-center justify-between mb-3">
             <label className="block text-sm font-medium text-gray-700">
               Fontes de busca
@@ -198,14 +256,14 @@ export default function SettingsPage() {
                     : "border-gray-200 hover:border-gray-300",
                   key === "OPENAI" && !apiStatus?.openai && "opacity-60",
                   key === "JSEARCH" && !apiStatus?.rapidApi && "opacity-60",
-                  key === "JOOBLE" && !apiStatus?.jooble && "opacity-60"
+                  key === "ADZUNA" && !apiStatus?.adzuna && "opacity-60"
                 )}
               >
                 <input
                   type="checkbox"
                   checked={enabledSources.has(key)}
                   onChange={() => toggleSource(key)}
-                  className="w-4 h-4 mt-0.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  className="w-4 h-4 mt-0.5 rounded-sm border-gray-300 text-blue-600 focus:ring-blue-500"
                 />
                 <div>
                   <span
@@ -267,7 +325,7 @@ export default function SettingsPage() {
           >
             <span
               className={clsx(
-                "absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform",
+                "absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-sm transition-transform",
                 config.isActive && "translate-x-6"
               )}
             />

@@ -23,7 +23,7 @@ async function callGroq(messages: GroqMessage[], maxTokens = 200): Promise<strin
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "llama-3.1-8b-instant",
+        model: process.env.GROQ_MODEL || "llama-3.1-8b-instant",
         messages,
         max_tokens: maxTokens,
         temperature: 0.3,
@@ -93,8 +93,8 @@ export function isRapidApiConfigured(): boolean {
   return !!process.env.RAPIDAPI_KEY;
 }
 
-export function isJoobleConfigured(): boolean {
-  return !!process.env.JOOBLE_API_KEY;
+export function isAdzunaConfigured(): boolean {
+  return !!(process.env.ADZUNA_APP_ID && process.env.ADZUNA_APP_KEY);
 }
 
 export function isOpenAiConfigured(): boolean {

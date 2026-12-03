@@ -9,7 +9,6 @@ import {
   SearchX,
   GraduationCap,
   MapPin,
-  Monitor,
   BookOpen,
   Gift,
 } from "lucide-react";

@@ -10,30 +10,41 @@ interface JobListProps {
   showSearchControls?: boolean;
 }
 
+async function loadJobs(filter: JobFilter): Promise<Job[] | null> {
+  try {
+    const params = new URLSearchParams({ filter });
+    const res = await fetch(`/api/jobs?${params}`);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export function JobList({ filter, showSearchControls = false }: JobListProps) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [searching, setSearching] = useState(false);
-  const [searchResult, setSearchResult] = useState<{ found: number; saved: number; aiSummarized: number; aiEnhanced: boolean } | null>(null);
+  const [searchResult, setSearchResult] = useState<{ found: number; saved: number; discarded?: number; aiSummarized: number; aiEnhanced: boolean } | null>(null);
 
   const fetchJobs = useCallback(async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({ filter });
-      const res = await fetch(`/api/jobs?${params}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setJobs(data);
-    } catch {
-    } finally {
-      setLoading(false);
-    }
+    const data = await loadJobs(filter);
+    if (data) setJobs(data);
+    setLoading(false);
   }, [filter]);
 
   useEffect(() => {
-    fetchJobs();
-  }, [fetchJobs]);
+    let active = true;
+    loadJobs(filter).then((data) => {
+      if (!active) return;
+      if (data) setJobs(data);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [filter]);
 
   useEffect(() => {
     const handleFocus = () => fetchJobs();
@@ -136,7 +147,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
       {searchResult && (
         <div className="flex items-center gap-3 px-4 py-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-800">
           <span>
-            {searchResult.found} vagas encontradas, {searchResult.saved} salvas
+            {searchResult.found} vagas encontradas, {searchResult.saved} com ≥50% de match ATS{searchResult.discarded ? `, ${searchResult.discarded} descartadas` : ""}
           </span>
           {searchResult.aiEnhanced && (
             <span className="flex items-center gap-1 text-purple-600">

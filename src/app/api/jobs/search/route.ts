@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { searchJobs } from "@/lib/job-search";
-import { DEFAULT_CONFIG_ID } from "@/lib/constants";
+import { DEFAULT_CONFIG_ID, parseEnabledSources } from "@/lib/constants";
 import { summarizeJob, enhanceSearchQuery, isGroqConfigured } from "@/lib/ai";
+import { computeMatch, isGoodMatch, parseExcludedStacks } from "@/lib/ats-match";
 
 const AI_SUMMARY_BATCH_SIZE = 10;
 
@@ -20,18 +21,29 @@ export async function POST() {
     );
   }
 
-  const enabledSources = config.enabledSources
-    ? config.enabledSources.split(",")
-    : [];
+  const enabledSources = parseEnabledSources(config.enabledSources);
 
   const location = config.location || "Brasil";
   const enhancedQuery = await enhanceSearchQuery(config.keywords, location);
-  const results = await searchJobs(enhancedQuery, location, enabledSources);
+  const results = await searchJobs(enhancedQuery, location, enabledSources, config.keywords);
 
+  const excludedStacks = parseExcludedStacks(config.excludedStacks);
   const newJobIds: string[] = [];
   let savedCount = 0;
+  let discarded = 0;
 
   for (const job of results) {
+    const match = computeMatch(job, excludedStacks);
+    if (!isGoodMatch(match)) {
+      discarded++;
+      continue;
+    }
+    const matchData = {
+      matchScore: match.score,
+      matchedSkills: match.matched.join(", "),
+      missingSkills: match.missing.join(", "),
+    };
+
     try {
       const existing = await prisma.job.findUnique({ where: { url: job.url } });
 
@@ -47,6 +59,7 @@ export async function POST() {
             salary: job.salary || null,
             tags: job.tags || null,
             postedAt: job.postedAt || null,
+            ...matchData,
           },
         });
         savedCount++;
@@ -63,6 +76,7 @@ export async function POST() {
             salary: job.salary || null,
             tags: job.tags || null,
             postedAt: job.postedAt || null,
+            ...matchData,
           },
         });
         newJobIds.push(created.id);
@@ -100,6 +114,7 @@ export async function POST() {
     return NextResponse.json({
       found: results.length,
       saved: savedCount,
+      discarded,
       aiSummarized: summarized,
       aiEnhanced: enhancedQuery !== config.keywords,
     });
@@ -113,6 +128,7 @@ export async function POST() {
   return NextResponse.json({
     found: results.length,
     saved: savedCount,
+    discarded,
     aiSummarized: 0,
     aiEnhanced: false,
   });

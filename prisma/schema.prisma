@@ -1,10 +1,10 @@
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "sqlite"
-  url      = env("DATABASE_URL")
 }
 
 model Job {
@@ -19,6 +19,9 @@ model Job {
   salary      String?
   tags        String?
   aiSummary   String?
+  matchScore    Int?
+  matchedSkills String?
+  missingSkills String?
   postedAt    DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -34,6 +37,7 @@ model SearchConfig {
   location       String    @default("")
   intervalHours  Int       @default(6)
   enabledSources String    @default("")
+  excludedStacks String    @default("Java,Hibernate")
   lastSearchAt   DateTime?
   isActive       Boolean   @default(true)
   createdAt      DateTime  @default(now())

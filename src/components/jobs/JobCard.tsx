@@ -8,6 +8,7 @@ import {
   Building2,
   DollarSign,
   Sparkles,
+  Target,
 } from "lucide-react";
 import { Job } from "@/types";
 import { clsx } from "clsx";
@@ -28,6 +29,9 @@ export function JobCard({
   onToggleSubmitted,
 }: JobCardProps) {
   const tags = job.tags?.split(", ").filter(Boolean) || [];
+  const matched = job.matchedSkills?.split(", ").filter(Boolean) || [];
+  const missing = job.missingSkills?.split(", ").filter(Boolean) || [];
+  const score = job.matchScore;
 
   return (
     <div className="w-full bg-white rounded-xl border border-gray-200 p-6 hover:shadow-lg transition-shadow overflow-hidden">
@@ -54,6 +58,22 @@ export function JobCard({
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {score !== null && (
+            <span
+              title="Compatibilidade ATS com seu currículo"
+              className={clsx(
+                "flex items-center gap-1 px-2 py-1 rounded-lg text-sm font-semibold",
+                score >= 75
+                  ? "bg-green-100 text-green-700"
+                  : score >= 50
+                    ? "bg-yellow-100 text-yellow-700"
+                    : "bg-red-100 text-red-700"
+              )}
+            >
+              <Target className="w-4 h-4" />
+              {score}%
+            </span>
+          )}
           <button
             onClick={() => onToggleFavorite(job.id)}
             title={job.isFavorite ? "Remover favorito" : "Favoritar"}
@@ -105,7 +125,29 @@ export function JobCard({
         </div>
       )}
 
-      {tags.length > 0 && (
+      {(matched.length > 0 || missing.length > 0) && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {matched.map((skill) => (
+            <span
+              key={`m-${skill}`}
+              className="px-2 py-1 text-xs font-medium bg-green-50 text-green-700 rounded-full"
+            >
+              {skill}
+            </span>
+          ))}
+          {missing.map((skill) => (
+            <span
+              key={`x-${skill}`}
+              title="Não consta no seu currículo"
+              className="px-2 py-1 text-xs font-medium bg-red-50 text-red-600 rounded-full line-through"
+            >
+              {skill}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {matched.length === 0 && missing.length === 0 && tags.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">
           {tags.slice(0, 5).map((tag) => (
             <span
@@ -119,7 +161,7 @@ export function JobCard({
       )}
 
       <div className="mt-4 flex items-center justify-between text-xs text-gray-400">
-        <span className="bg-gray-100 px-2 py-1 rounded">{job.source}</span>
+        <span className="bg-gray-100 px-2 py-1 rounded-sm">{job.source}</span>
         {job.postedAt && (
           <span>
             {new Date(job.postedAt).toLocaleDateString("pt-BR")}

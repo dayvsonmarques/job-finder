@@ -1,5 +1,6 @@
 import { JobSearchResult } from "@/types";
 import { JOB_SOURCES, JobSourceKey } from "./constants";
+import { PROFILE_SKILLS } from "./ats-match";
 
 const FETCH_TIMEOUT = 15000;
 
@@ -94,115 +95,145 @@ function formatSalary(min: number | null, max: number | null, currency: string |
   return `até ${cur} ${max!.toLocaleString("pt-BR")}`;
 }
 
-interface JoobleResponse {
-  jobs: {
-    title: string;
-    location: string;
-    snippet: string;
-    salary: string;
-    source: string;
-    type: string;
-    link: string;
-    company: string;
-    updated: string;
-    id: number;
-  }[];
-}
-
-const BRAZIL_LOCATION = /brazil|brasil|são paulo|rio de janeiro|belo horizonte|curitiba|porto alegre|brasília|recife|fortaleza|salvador|campinas|florianópolis|goiânia|manaus|belém|remote|remoto|anywhere|worldwide|global|latam|latin america|south america/i;
-
 function cleanKeywords(keywords: string): string {
   return keywords
-    .replace(/\b(remoto|remote|brasil|brazil)\b/gi, "")
+    .replace(/\b(remoto|remote|brasil|brazil|vagas?|h[ií]brido|presencial)\b/gi, "")
+    .replace(/\s+/g, " ")
     .replace(/,\s*,/g, ",")
     .replace(/^[,\s]+|[,\s]+$/g, "")
     .trim();
 }
 
-const PT_TO_EN: Record<string, string> = {
-  desenvolvedor: "developer",
-  programador: "programmer",
-  engenheiro: "engineer",
-  analista: "analyst",
-  arquiteto: "architect",
-  sênior: "senior",
-  pleno: "mid-level",
-  júnior: "junior",
-  estagiário: "intern",
-  estágio: "internship",
-  vaga: "",
-  vagas: "",
-};
+const ROLE_WORDS = /^(desenvolvedor[a]?|developer|programador[a]?|engenheiro[a]?|analista|s[eê]nior|pleno|j[uú]nior|de|of|e)$/i;
 
-function translateKeywords(keywords: string): string {
-  let translated = keywords.toLowerCase();
-  for (const [pt, en] of Object.entries(PT_TO_EN)) {
-    translated = translated.replace(new RegExp(`\\b${pt}\\b`, "gi"), en);
-  }
-  return translated.replace(/\s+/g, " ").trim();
+/** Profile-based role queries — Gupy only searches job titles. */
+const PROFILE_QUERIES = ["full stack", "front-end", "frontend", "react", "node", "php", "wordpress", "next.js"];
+
+function buildTitleQueries(keywords: string): string[] {
+  const phrases = cleanKeywords(keywords).split(",").map((p) => p.trim()).filter(Boolean);
+  const tokens = phrases.flatMap((p) => p.split(" ")).filter((t) => t.length > 1 && !ROLE_WORDS.test(t));
+  return [...new Set([...phrases, ...tokens, ...PROFILE_QUERIES].map((q) => q.toLowerCase()))];
 }
 
-async function fetchJoobleJobs(keywords: string, location: string): Promise<JobSearchResult[]> {
-  const apiKey = process.env.JOOBLE_API_KEY;
-  if (!apiKey) return [];
+interface GupyJob {
+  id: number;
+  name: string;
+  description: string;
+  careerPageName: string;
+  type: string;
+  publishedDate: string;
+  workplaceType?: string;
+  city?: string;
+  state?: string;
+  jobUrl: string;
+}
 
-  const joobleLocation = location
-    .replace(/brasil/gi, "Brazil")
-    .replace(/,?\s*remote\s*/gi, "")
-    .trim() || "Brazil";
+const BR_STATES = new Set(
+  [
+    "acre", "alagoas", "amapá", "amazonas", "bahia", "ceará", "distrito federal", "espírito santo",
+    "goiás", "maranhão", "mato grosso", "mato grosso do sul", "minas gerais", "pará", "paraíba",
+    "paraná", "pernambuco", "piauí", "rio de janeiro", "rio grande do norte", "rio grande do sul",
+    "rondônia", "roraima", "santa catarina", "são paulo", "sergipe", "tocantins",
+  ]
+);
 
-  const cleanedKeywords = cleanKeywords(keywords);
-  const englishKeywords = translateKeywords(cleanedKeywords);
+/** Gupy also lists jobs in other LatAm countries; keep Brazil (or unspecified/remote) only. */
+function isBrazilGupyJob(job: GupyJob): boolean {
+  const state = job.state?.trim().toLowerCase();
+  if (state) return BR_STATES.has(state);
+  return !job.city?.trim();
+}
 
-  const queries = [cleanedKeywords];
-  if (englishKeywords !== cleanedKeywords.toLowerCase()) {
-    queries.push(englishKeywords);
-  }
+const WORKPLACE_LABEL: Record<string, string> = {
+  remote: "Remoto",
+  hybrid: "Híbrido",
+  "on-site": "Presencial",
+};
 
-  const allJobs: JoobleResponse["jobs"] = [];
+async function fetchGupyJobs(_query: string, _location: string, rawKeywords: string): Promise<JobSearchResult[]> {
+  const queries = buildTitleQueries(rawKeywords);
 
-  for (const q of queries) {
-    for (const page of [1, 2]) {
-      const data = await safeFetchJson<JoobleResponse>(
-        `https://jooble.org/api/${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            keywords: q,
-            location: joobleLocation,
-            page,
-          }),
-        }
-      );
-      if (data?.jobs?.length) {
-        allJobs.push(...data.jobs);
-      }
-    }
-  }
-
-  if (allJobs.length === 0) return [];
+  const pages = await Promise.all(
+    queries.map((q) =>
+      safeFetchJson<{ data: GupyJob[] }>(
+        `https://portal.gupy.io/api/job-search/jobs?${new URLSearchParams({ jobName: q, limit: "100", offset: "0" })}`,
+        { headers: { "User-Agent": "Mozilla/5.0 (work-finder)" } }
+      )
+    )
+  );
 
   const seen = new Set<number>();
+  return pages
+    .flatMap((p) => p?.data ?? [])
+    .filter((job) => !seen.has(job.id) && seen.add(job.id) && isBrazilGupyJob(job))
+    .map((job) => {
+      const place = [job.city, job.state].filter(Boolean).join(", ");
+      const mode = job.workplaceType ? WORKPLACE_LABEL[job.workplaceType] : undefined;
+      return {
+        title: job.name,
+        company: job.careerPageName || "Empresa não informada",
+        location: [mode, place || "Brasil"].filter(Boolean).join(" - "),
+        description: job.description || "",
+        url: job.jobUrl,
+        source: JOB_SOURCES.GUPY,
+        tags: mode,
+        postedAt: job.publishedDate ? new Date(job.publishedDate) : undefined,
+        externalId: String(job.id),
+      };
+    });
+}
 
-  return allJobs
-    .filter((job) => {
-      if (seen.has(job.id)) return false;
-      seen.add(job.id);
-      return BRAZIL_LOCATION.test(job.location || "");
-    })
+interface AdzunaResponse {
+  results: {
+    id: string;
+    title: string;
+    description: string;
+    redirect_url: string;
+    created: string;
+    company?: { display_name?: string };
+    location?: { display_name?: string };
+    category?: { label?: string };
+    salary_min?: number;
+    salary_max?: number;
+  }[];
+}
+
+async function fetchAdzunaJobs(_query: string, _location: string, rawKeywords: string): Promise<JobSearchResult[]> {
+  const appId = process.env.ADZUNA_APP_ID;
+  const appKey = process.env.ADZUNA_APP_KEY;
+  if (!appId || !appKey) return [];
+
+  const what = cleanKeywords(rawKeywords).replace(/,/g, " ");
+  const requests = [1, 2].map((page) =>
+    safeFetchJson<AdzunaResponse>(
+      `https://api.adzuna.com/v1/api/jobs/br/search/${page}?${new URLSearchParams({
+        app_id: appId,
+        app_key: appKey,
+        what_or: what,
+        results_per_page: "50",
+        max_days_old: "30",
+        sort_by: "date",
+      })}`
+    )
+  );
+
+  const results = (await Promise.all(requests)).flatMap((r) => r?.results ?? []);
+  const seen = new Set<string>();
+
+  return results
+    .filter((job) => !seen.has(job.id) && seen.add(job.id))
     .map((job) => ({
-      title: job.title,
-      company: job.company || "Empresa não informada",
-      location: job.location || "Brasil",
-      description: job.snippet || "",
-      url: job.link,
-      source: JOB_SOURCES.JOOBLE,
-      salary: job.salary || undefined,
-      tags: job.type || undefined,
-      postedAt: job.updated ? new Date(job.updated) : undefined,
-    externalId: String(job.id),
-  }));
+      title: job.title.replace(/<[^>]*>/g, ""),
+      company: job.company?.display_name || "Empresa não informada",
+      location: job.location?.display_name || "Brasil",
+      description: job.description || "",
+      url: job.redirect_url,
+      source: JOB_SOURCES.ADZUNA,
+      salary: formatSalary(job.salary_min ?? null, job.salary_max ?? null, "BRL") || undefined,
+      tags: job.category?.label,
+      postedAt: job.created ? new Date(job.created) : undefined,
+      externalId: job.id,
+    }));
 }
 
 interface OpenAIResponseItem {
@@ -234,6 +265,7 @@ async function fetchOpenAIJobs(keywords: string, location: string): Promise<JobS
   const prompt =
     `Busque vagas de emprego REAIS publicadas recentemente (últimos 30 dias) com os seguintes critérios:\n` +
     `- Palavras-chave: ${keywords}\n` +
+    `- Perfil do candidato (priorize vagas que exijam estas tecnologias): ${PROFILE_SKILLS.map((s) => s.name).join(", ")}\n` +
     `- Localização: ${loc} (apenas vagas para atuação no Brasil — presencial, híbrido ou remoto baseado no Brasil)\n\n` +
     `Busque em sites como LinkedIn, Indeed, Glassdoor, Gupy, Catho, Vagas.com, Programathor, GeekHunter, Remotar, Trampos.co e outros.\n\n` +
     `Retorne APENAS um JSON array válido com objetos contendo estes campos:\n` +
@@ -256,11 +288,11 @@ async function fetchOpenAIJobs(keywords: string, location: string): Promise<JobS
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        tools: [{ type: "web_search_preview" }],
+        model: process.env.OPENAI_MODEL || "gpt-5.4-mini",
+        tools: [{ type: "web_search" }],
         input: prompt,
       }),
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(150000),
     });
 
     if (!res.ok) return [];
@@ -304,18 +336,24 @@ async function fetchOpenAIJobs(keywords: string, location: string): Promise<JobS
   }
 }
 
-type FetcherFn = (keywords: string, location: string) => Promise<JobSearchResult[]>;
+/**
+ * @param query   AI-enhanced query (English) — used by global aggregators
+ * @param rawKeywords keywords as typed by the user (Portuguese) — used by Brazilian sources
+ */
+type FetcherFn = (query: string, location: string, rawKeywords: string) => Promise<JobSearchResult[]>;
 
 const SOURCE_FETCHERS: Record<JobSourceKey, FetcherFn> = {
+  GUPY: fetchGupyJobs,
+  ADZUNA: fetchAdzunaJobs,
   OPENAI: fetchOpenAIJobs,
   JSEARCH: fetchJSearchJobs,
-  JOOBLE: fetchJoobleJobs,
 };
 
 export async function searchJobs(
   keywords: string,
   location: string = "",
-  enabledSources: string[] = []
+  enabledSources: string[] = [],
+  rawKeywords: string = keywords
 ): Promise<JobSearchResult[]> {
   const entries = Object.entries(SOURCE_FETCHERS) as [JobSourceKey, FetcherFn][];
 
@@ -324,7 +362,7 @@ export async function searchJobs(
     : entries;
 
   const results = await Promise.allSettled(
-    fetchers.map(([, fn]) => fn(keywords, location))
+    fetchers.map(([, fn]) => fn(keywords, location, rawKeywords))
   );
 
   return results
