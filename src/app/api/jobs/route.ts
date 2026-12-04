@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { computeMatch, isGoodMatch, MIN_MATCH_SCORE, parseExcludedStacks } from "@/lib/ats-match";
 import { DEFAULT_CONFIG_ID } from "@/lib/constants";
+import { detectState, detectWorkMode } from "@/lib/location";
 
 async function backfillMatchScores() {
   const config = await prisma.searchConfig.findUnique({ where: { id: DEFAULT_CONFIG_ID } });
@@ -52,5 +53,11 @@ export async function GET(request: NextRequest) {
         )
       : jobs;
 
-  return NextResponse.json(filtered);
+  return NextResponse.json(
+    filtered.map((job) => ({
+      ...job,
+      uf: detectState(job.location),
+      workMode: detectWorkMode(job),
+    }))
+  );
 }

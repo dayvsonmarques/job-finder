@@ -1,13 +1,16 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { searchJobs } from "@/lib/job-search";
 import { DEFAULT_CONFIG_ID, parseEnabledSources } from "@/lib/constants";
 import { summarizeJob, enhanceSearchQuery, isGroqConfigured } from "@/lib/ai";
 import { computeMatch, isGoodMatch, parseExcludedStacks } from "@/lib/ats-match";
+import { stateName } from "@/lib/location";
 
 const AI_SUMMARY_BATCH_SIZE = 10;
 
-export async function POST() {
+export async function POST(request: NextRequest) {
+  const body = await request.json().catch(() => ({}));
+
   const config = await prisma.searchConfig.upsert({
     where: { id: DEFAULT_CONFIG_ID },
     update: {},
@@ -23,7 +26,9 @@ export async function POST() {
 
   const enabledSources = parseEnabledSources(config.enabledSources);
 
-  const location = config.location || "Brasil";
+  // The UF selected in the job list filter takes precedence over the saved location.
+  const selectedState = typeof body.uf === "string" ? stateName(body.uf) : null;
+  const location = selectedState || config.location || "Brasil";
   const enhancedQuery = await enhanceSearchQuery(config.keywords, location);
   const results = await searchJobs(enhancedQuery, location, enabledSources, config.keywords);
 

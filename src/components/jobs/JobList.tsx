@@ -3,7 +3,38 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Job, JobFilter } from "@/types";
 import { JobCard } from "./JobCard";
-import { Loader2, Search, SearchX, RefreshCw, Sparkles } from "lucide-react";
+import { Loader2, Search, SearchX, RefreshCw, Sparkles, MapPin } from "lucide-react";
+import { clsx } from "clsx";
+import { BR_STATES, WORK_MODE_LABEL, WorkMode } from "@/lib/location";
+
+type SelectableMode = Exclude<WorkMode, "unknown">;
+const ALL_MODES = Object.keys(WORK_MODE_LABEL) as SelectableMode[];
+
+interface LocationFilter {
+  uf: string; // "" = todo o Brasil
+  modes: SelectableMode[];
+  remoteAnywhere: boolean; // with a state selected, also show remote jobs from anywhere in Brazil
+}
+
+const LOCATION_FILTER_KEY = "work-finder:location-filter";
+const DEFAULT_LOCATION_FILTER: LocationFilter = { uf: "PE", modes: ALL_MODES, remoteAnywhere: true };
+
+function readLocationFilter(): LocationFilter {
+  try {
+    const saved = localStorage.getItem(LOCATION_FILTER_KEY);
+    return saved ? { ...DEFAULT_LOCATION_FILTER, ...JSON.parse(saved) } : DEFAULT_LOCATION_FILTER;
+  } catch {
+    return DEFAULT_LOCATION_FILTER;
+  }
+}
+
+function matchesLocation(job: Job, f: LocationFilter): boolean {
+  const allModes = f.modes.length === ALL_MODES.length;
+  const modeOk = job.workMode === "unknown" ? allModes : f.modes.includes(job.workMode);
+  if (!modeOk) return false;
+  if (!f.uf || job.uf === f.uf) return true;
+  return f.remoteAnywhere && job.workMode === "remote";
+}
 
 interface JobListProps {
   filter: JobFilter;
@@ -25,6 +56,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const [locationFilter, setLocationFilter] = useState<LocationFilter>(DEFAULT_LOCATION_FILTER);
   const [searching, setSearching] = useState(false);
   const [searchResult, setSearchResult] = useState<{ found: number; saved: number; discarded?: number; aiSummarized: number; aiEnhanced: boolean } | null>(null);
 
@@ -38,6 +70,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
     let active = true;
     loadJobs(filter).then((data) => {
       if (!active) return;
+      setLocationFilter(readLocationFilter());
       if (data) setJobs(data);
       setLoading(false);
     });
@@ -56,7 +89,11 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
     try {
       setSearching(true);
       setSearchResult(null);
-      const res = await fetch("/api/jobs/search", { method: "POST" });
+      const res = await fetch("/api/jobs/search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uf: locationFilter.uf }),
+      });
       if (res.ok) {
         const data = await res.json();
         setSearchResult(data);
@@ -105,17 +142,35 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
     }
   };
 
+  const updateLocationFilter = (patch: Partial<LocationFilter>) => {
+    setLocationFilter((prev) => {
+      const next = { ...prev, ...patch };
+      localStorage.setItem(LOCATION_FILTER_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const toggleMode = (mode: SelectableMode) => {
+    const modes = locationFilter.modes.includes(mode)
+      ? locationFilter.modes.filter((m) => m !== mode)
+      : [...locationFilter.modes, mode];
+    if (modes.length > 0) updateLocationFilter({ modes });
+  };
+
   const filteredJobs = useMemo(() => {
-    if (!searchTerm) return jobs;
+    const byLocation = showSearchControls
+      ? jobs.filter((job) => matchesLocation(job, locationFilter))
+      : jobs;
+    if (!searchTerm) return byLocation;
     const term = searchTerm.toLowerCase();
-    return jobs.filter(
+    return byLocation.filter(
       (job) =>
         job.title.toLowerCase().includes(term) ||
         job.company.toLowerCase().includes(term) ||
         job.location.toLowerCase().includes(term) ||
         (job.tags?.toLowerCase().includes(term) ?? false)
     );
-  }, [jobs, searchTerm]);
+  }, [jobs, searchTerm, locationFilter, showSearchControls]);
 
   return (
     <div className="space-y-6">
@@ -143,6 +198,60 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
           </button>
         )}
       </div>
+
+      {showSearchControls && (
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm text-gray-600">
+            <MapPin className="w-4 h-4" />
+            <select
+              value={locationFilter.uf}
+              onChange={(e) => updateLocationFilter({ uf: e.target.value })}
+              className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Todo o Brasil</option>
+              {BR_STATES.map((s) => (
+                <option key={s.uf} value={s.uf}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex gap-2">
+            {ALL_MODES.map((mode) => {
+              const active = locationFilter.modes.includes(mode);
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => toggleMode(mode)}
+                  className={clsx(
+                    "px-3 py-1.5 rounded-full border text-sm font-medium transition-colors",
+                    active
+                      ? "border-blue-500 bg-blue-50 text-blue-700"
+                      : "border-gray-200 bg-white text-gray-400 hover:border-gray-300"
+                  )}
+                >
+                  {WORK_MODE_LABEL[mode]}
+                </button>
+              );
+            })}
+          </div>
+
+          {locationFilter.uf && locationFilter.modes.includes("remote") && (
+            <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={locationFilter.remoteAnywhere}
+                onChange={(e) => updateLocationFilter({ remoteAnywhere: e.target.checked })}
+                className="w-4 h-4 rounded-sm border-gray-300 text-blue-600"
+              />
+              Incluir remotas de todo o Brasil
+            </label>
+          )}
+        </div>
+      )}
 
       {searchResult && (
         <div className="flex items-center gap-3 px-4 py-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-800">

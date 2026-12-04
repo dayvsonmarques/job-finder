@@ -1,6 +1,7 @@
 import { JobSearchResult } from "@/types";
 import { JOB_SOURCES, JobSourceKey } from "./constants";
 import { PROFILE_SKILLS } from "./ats-match";
+import { detectState, stateName } from "./location";
 
 const FETCH_TIMEOUT = 15000;
 
@@ -150,13 +151,22 @@ const WORKPLACE_LABEL: Record<string, string> = {
   "on-site": "Presencial",
 };
 
-async function fetchGupyJobs(_query: string, _location: string, rawKeywords: string): Promise<JobSearchResult[]> {
+/** Broad titles used only for state-scoped searches, where volume is low. */
+const STATE_QUERIES = ["desenvolvedor", "programador", "analista de sistemas", "web"];
+
+async function fetchGupyJobs(_query: string, location: string, rawKeywords: string): Promise<JobSearchResult[]> {
   const queries = buildTitleQueries(rawKeywords);
+  const state = stateName(detectState(location) ?? "");
+
+  const searches: Record<string, string>[] = [
+    ...queries.map((q) => ({ jobName: q })),
+    ...(state ? [...new Set([...queries, ...STATE_QUERIES])].map((q) => ({ jobName: q, state })) : []),
+  ];
 
   const pages = await Promise.all(
-    queries.map((q) =>
+    searches.map((params) =>
       safeFetchJson<{ data: GupyJob[] }>(
-        `https://portal.gupy.io/api/job-search/jobs?${new URLSearchParams({ jobName: q, limit: "100", offset: "0" })}`,
+        `https://portal.gupy.io/api/job-search/jobs?${new URLSearchParams({ ...params, limit: "100", offset: "0" })}`,
         { headers: { "User-Agent": "Mozilla/5.0 (work-finder)" } }
       )
     )
@@ -198,18 +208,20 @@ interface AdzunaResponse {
   }[];
 }
 
-async function fetchAdzunaJobs(_query: string, _location: string, rawKeywords: string): Promise<JobSearchResult[]> {
+async function fetchAdzunaJobs(_query: string, location: string, rawKeywords: string): Promise<JobSearchResult[]> {
   const appId = process.env.ADZUNA_APP_ID;
   const appKey = process.env.ADZUNA_APP_KEY;
   if (!appId || !appKey) return [];
 
   const what = cleanKeywords(rawKeywords).replace(/,/g, " ");
+  const where = stateName(detectState(location) ?? "");
   const requests = [1, 2].map((page) =>
     safeFetchJson<AdzunaResponse>(
       `https://api.adzuna.com/v1/api/jobs/br/search/${page}?${new URLSearchParams({
         app_id: appId,
         app_key: appKey,
         what_or: what,
+        ...(where && { where }),
         results_per_page: "50",
         max_days_old: "30",
         sort_by: "date",

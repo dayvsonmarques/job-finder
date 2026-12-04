@@ -1,3 +1,5 @@
+import type { WorkMode } from "@/lib/location";
+
 export type JobFilter = "all" | "favorite" | "submitted";
 
 export interface Job {
@@ -22,6 +24,8 @@ export interface Job {
   isSubmitted: boolean;
   favoritedAt: string | null;
   submittedAt: string | null;
+  uf: string | null;
+  workMode: WorkMode;
 }
 
 export interface SearchConfig {
