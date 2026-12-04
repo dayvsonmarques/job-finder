@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Job, JobFilter } from "@/types";
 import { JobCard } from "./JobCard";
-import { Loader2, Search, SearchX, RefreshCw, Sparkles, MapPin } from "lucide-react";
+import { Loader2, Search, SearchX, RefreshCw, Sparkles, MapPin, ChevronLeft, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
 import { BR_STATES, WORK_MODE_LABEL, WorkMode } from "@/lib/location";
 
@@ -17,6 +17,7 @@ interface LocationFilter {
 }
 
 const LOCATION_FILTER_KEY = "work-finder:location-filter";
+const PAGE_SIZE = 20;
 const DEFAULT_LOCATION_FILTER: LocationFilter = { uf: "PE", modes: ALL_MODES, remoteAnywhere: true };
 
 function readLocationFilter(): LocationFilter {
@@ -58,6 +59,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [locationFilter, setLocationFilter] = useState<LocationFilter>(DEFAULT_LOCATION_FILTER);
   const [searching, setSearching] = useState(false);
+  const [page, setPage] = useState(1);
   const [searchResult, setSearchResult] = useState<{ found: number; saved: number; discarded?: number; aiSummarized: number; aiEnhanced: boolean } | null>(null);
 
   const fetchJobs = useCallback(async () => {
@@ -143,6 +145,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
   };
 
   const updateLocationFilter = (patch: Partial<LocationFilter>) => {
+    setPage(1);
     setLocationFilter((prev) => {
       const next = { ...prev, ...patch };
       localStorage.setItem(LOCATION_FILTER_KEY, JSON.stringify(next));
@@ -172,6 +175,15 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
     );
   }, [jobs, searchTerm, locationFilter, showSearchControls]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredJobs.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageJobs = filteredJobs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  const goToPage = (n: number) => {
+    setPage(n);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
@@ -181,7 +193,10 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
             type="text"
             placeholder="Filtrar vagas..."
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setPage(1);
+            }}
             className="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
         </div>
@@ -292,9 +307,10 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
           <p className="text-sm text-gray-500">
             {filteredJobs.length} vaga{filteredJobs.length !== 1 && "s"}{" "}
             encontrada{filteredJobs.length !== 1 && "s"}
+            {totalPages > 1 && ` · página ${currentPage} de ${totalPages}`}
           </p>
           <div className="grid grid-cols-1 gap-4 w-full">
-            {filteredJobs.map((job) => (
+            {pageJobs.map((job) => (
               <JobCard
                 key={job.id}
                 job={job}
@@ -303,6 +319,44 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
               />
             ))}
           </div>
+          {totalPages > 1 && (
+            <nav className="flex items-center justify-center gap-2 pt-2" aria-label="Paginação">
+              <button
+                type="button"
+                onClick={() => goToPage(currentPage - 1)}
+                disabled={currentPage === 1}
+                aria-label="Página anterior"
+                className="p-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => goToPage(n)}
+                  aria-current={n === currentPage ? "page" : undefined}
+                  className={clsx(
+                    "min-w-9 px-3 py-1.5 rounded-lg border text-sm font-medium",
+                    n === currentPage
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => goToPage(currentPage + 1)}
+                disabled={currentPage === totalPages}
+                aria-label="Próxima página"
+                className="p-2 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </nav>
+          )}
         </>
       )}
     </div>
