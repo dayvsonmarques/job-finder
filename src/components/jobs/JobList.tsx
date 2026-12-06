@@ -5,38 +5,57 @@ import { Job, JobFilter } from "@/types";
 import { JobCard } from "./JobCard";
 import { Loader2, Search, SearchX, RefreshCw, Sparkles, MapPin, ChevronLeft, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
-import { BR_STATES, WORK_MODE_LABEL, WorkMode, stateCities } from "@/lib/location";
+import { WORK_MODE_LABEL, WorkMode } from "@/lib/location";
 
 type SelectableMode = Exclude<WorkMode, "unknown">;
 const ALL_MODES = Object.keys(WORK_MODE_LABEL) as SelectableMode[];
 
+/**
+ * The user can't relocate: on-site/hybrid jobs only count inside Recife/Pernambuco;
+ * anywhere else in Brazil only remote jobs are listed.
+ */
+type Scope = "recife-remote" | "recife" | "pe-remote" | "remote";
+
+const SCOPES: { id: Scope; label: string }[] = [
+  { id: "recife-remote", label: "Recife + Remotas" },
+  { id: "recife", label: "Só Recife" },
+  { id: "pe-remote", label: "Pernambuco + Remotas" },
+  { id: "remote", label: "Remotas (todo o Brasil)" },
+];
+
 interface LocationFilter {
-  uf: string; // "" = todo o Brasil
-  city: string; // "" = todas as cidades do estado
-  modes: SelectableMode[];
-  remoteAnywhere: boolean; // with a state selected, also show remote jobs from anywhere in Brazil
+  scope: Scope;
+  modes: SelectableMode[]; // refines jobs located in Recife/PE
 }
 
 const LOCATION_FILTER_KEY = "work-finder:location-filter";
 const PAGE_SIZE = 20;
-const DEFAULT_LOCATION_FILTER: LocationFilter = { uf: "PE", city: "", modes: ALL_MODES, remoteAnywhere: true };
+const DEFAULT_LOCATION_FILTER: LocationFilter = { scope: "recife-remote", modes: ALL_MODES };
 
 function readLocationFilter(): LocationFilter {
   try {
-    const saved = localStorage.getItem(LOCATION_FILTER_KEY);
-    return saved ? { ...DEFAULT_LOCATION_FILTER, ...JSON.parse(saved) } : DEFAULT_LOCATION_FILTER;
+    const saved = JSON.parse(localStorage.getItem(LOCATION_FILTER_KEY) ?? "{}");
+    return {
+      scope: SCOPES.some((s) => s.id === saved.scope) ? saved.scope : DEFAULT_LOCATION_FILTER.scope,
+      modes: Array.isArray(saved.modes) && saved.modes.length ? saved.modes : ALL_MODES,
+    };
   } catch {
     return DEFAULT_LOCATION_FILTER;
   }
 }
 
 function matchesLocation(job: Job, f: LocationFilter): boolean {
-  const allModes = f.modes.length === ALL_MODES.length;
-  const modeOk = job.workMode === "unknown" ? allModes : f.modes.includes(job.workMode);
-  if (!modeOk) return false;
-  const placeOk = !f.uf || (job.uf === f.uf && (!f.city || job.city === f.city));
-  if (placeOk) return true;
-  return f.remoteAnywhere && job.workMode === "remote";
+  const remote = job.workMode === "remote";
+  const local =
+    f.scope === "recife" || f.scope === "recife-remote"
+      ? job.city === "Recife"
+      : f.scope === "pe-remote" && job.uf === "PE";
+
+  if (local) {
+    const allModes = f.modes.length === ALL_MODES.length;
+    return job.workMode === "unknown" ? allModes : f.modes.includes(job.workMode);
+  }
+  return f.scope !== "recife" && remote && (f.scope === "remote" || f.modes.includes("remote"));
 }
 
 interface JobListProps {
@@ -96,7 +115,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
       const res = await fetch("/api/jobs/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uf: locationFilter.uf }),
+        body: JSON.stringify({ uf: "PE" }),
       });
       if (res.ok) {
         const data = await res.json();
@@ -218,70 +237,52 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
 
       {showSearchControls && (
         <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-sm text-gray-600">
-            <MapPin className="w-4 h-4" />
-            <select
-              value={locationFilter.uf}
-              onChange={(e) => updateLocationFilter({ uf: e.target.value, city: "" })}
-              className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Todo o Brasil</option>
-              {BR_STATES.map((s) => (
-                <option key={s.uf} value={s.uf}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {locationFilter.uf && (
-            <select
-              value={locationFilter.city}
-              onChange={(e) => updateLocationFilter({ city: e.target.value })}
-              aria-label="Cidade"
-              className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              <option value="">Todas as cidades</option>
-              {stateCities(locationFilter.uf).map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <div className="flex gap-2">
-            {ALL_MODES.map((mode) => {
-              const active = locationFilter.modes.includes(mode);
+          <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Onde">
+            <MapPin className="w-4 h-4 self-center text-gray-500" />
+            {SCOPES.map(({ id, label }) => {
+              const active = locationFilter.scope === id;
               return (
                 <button
-                  key={mode}
+                  key={id}
                   type="button"
-                  aria-pressed={active}
-                  onClick={() => toggleMode(mode)}
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => updateLocationFilter({ scope: id })}
                   className={clsx(
-                    "px-3 py-1.5 rounded-full border text-sm font-medium transition-colors",
+                    "px-3 py-1.5 rounded-lg border text-sm font-medium transition-colors",
                     active
-                      ? "border-blue-500 bg-blue-50 text-blue-700"
-                      : "border-gray-200 bg-white text-gray-400 hover:border-gray-300"
+                      ? "border-blue-600 bg-blue-600 text-white"
+                      : "border-gray-200 bg-white text-gray-600 hover:border-gray-300"
                   )}
                 >
-                  {WORK_MODE_LABEL[mode]}
+                  {label}
                 </button>
               );
             })}
           </div>
 
-          {locationFilter.uf && locationFilter.modes.includes("remote") && (
-            <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={locationFilter.remoteAnywhere}
-                onChange={(e) => updateLocationFilter({ remoteAnywhere: e.target.checked })}
-                className="w-4 h-4 rounded-sm border-gray-300 text-blue-600"
-              />
-              Incluir remotas de todo o Brasil
-            </label>
+          {locationFilter.scope !== "remote" && (
+            <div className="flex gap-2">
+              {ALL_MODES.map((mode) => {
+                const active = locationFilter.modes.includes(mode);
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleMode(mode)}
+                    className={clsx(
+                      "px-3 py-1.5 rounded-full border text-sm font-medium transition-colors",
+                      active
+                        ? "border-blue-500 bg-blue-50 text-blue-700"
+                        : "border-gray-200 bg-white text-gray-400 hover:border-gray-300"
+                    )}
+                  >
+                    {WORK_MODE_LABEL[mode]}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
