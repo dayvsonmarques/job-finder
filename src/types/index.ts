@@ -25,6 +25,7 @@ export interface Job {
   favoritedAt: string | null;
   submittedAt: string | null;
   uf: string | null;
+  city: string | null;
   workMode: WorkMode;
 }
 

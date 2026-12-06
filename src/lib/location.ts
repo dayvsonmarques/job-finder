@@ -69,6 +69,32 @@ export function detectState(location: string): string | null {
   return null;
 }
 
+/** Short names that refer to a canonical city ("Jaboatão" → "Jaboatão dos Guararapes"). */
+const CITY_ALIASES: Record<string, string> = {
+  "Jaboatão": "Jaboatão dos Guararapes",
+  Suape: "Ipojuca",
+};
+
+/** Cities shown in the filter for a state (aliases removed). */
+export function stateCities(uf: string): string[] {
+  const cities = BR_STATES.find((s) => s.uf === uf)?.cities ?? [];
+  return cities.filter((c) => !(c in CITY_ALIASES));
+}
+
+const CITY_MATCHERS = BR_STATES.flatMap((s) =>
+  s.cities.map((city) => ({ city: CITY_ALIASES[city] ?? city, term: normalize(city) }))
+).sort((a, b) => b.term.length - a.term.length);
+
+/** Detects the city of a location string, e.g. "Recife - PE" → "Recife". */
+export function detectCity(location: string): string | null {
+  if (!location) return null;
+  const text = normalize(location);
+  for (const { city, term } of CITY_MATCHERS) {
+    if (new RegExp(`(^|[^a-z])${term}([^a-z]|$)`).test(text)) return city;
+  }
+  return null;
+}
+
 export function stateName(uf: string): string | null {
   return BR_STATES.find((s) => s.uf === uf)?.name ?? null;
 }

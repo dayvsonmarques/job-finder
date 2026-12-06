@@ -5,20 +5,21 @@ import { Job, JobFilter } from "@/types";
 import { JobCard } from "./JobCard";
 import { Loader2, Search, SearchX, RefreshCw, Sparkles, MapPin, ChevronLeft, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
-import { BR_STATES, WORK_MODE_LABEL, WorkMode } from "@/lib/location";
+import { BR_STATES, WORK_MODE_LABEL, WorkMode, stateCities } from "@/lib/location";
 
 type SelectableMode = Exclude<WorkMode, "unknown">;
 const ALL_MODES = Object.keys(WORK_MODE_LABEL) as SelectableMode[];
 
 interface LocationFilter {
   uf: string; // "" = todo o Brasil
+  city: string; // "" = todas as cidades do estado
   modes: SelectableMode[];
   remoteAnywhere: boolean; // with a state selected, also show remote jobs from anywhere in Brazil
 }
 
 const LOCATION_FILTER_KEY = "work-finder:location-filter";
 const PAGE_SIZE = 20;
-const DEFAULT_LOCATION_FILTER: LocationFilter = { uf: "PE", modes: ALL_MODES, remoteAnywhere: true };
+const DEFAULT_LOCATION_FILTER: LocationFilter = { uf: "PE", city: "", modes: ALL_MODES, remoteAnywhere: true };
 
 function readLocationFilter(): LocationFilter {
   try {
@@ -33,7 +34,8 @@ function matchesLocation(job: Job, f: LocationFilter): boolean {
   const allModes = f.modes.length === ALL_MODES.length;
   const modeOk = job.workMode === "unknown" ? allModes : f.modes.includes(job.workMode);
   if (!modeOk) return false;
-  if (!f.uf || job.uf === f.uf) return true;
+  const placeOk = !f.uf || (job.uf === f.uf && (!f.city || job.city === f.city));
+  if (placeOk) return true;
   return f.remoteAnywhere && job.workMode === "remote";
 }
 
@@ -220,7 +222,7 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
             <MapPin className="w-4 h-4" />
             <select
               value={locationFilter.uf}
-              onChange={(e) => updateLocationFilter({ uf: e.target.value })}
+              onChange={(e) => updateLocationFilter({ uf: e.target.value, city: "" })}
               className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">Todo o Brasil</option>
@@ -231,6 +233,22 @@ export function JobList({ filter, showSearchControls = false }: JobListProps) {
               ))}
             </select>
           </label>
+
+          {locationFilter.uf && (
+            <select
+              value={locationFilter.city}
+              onChange={(e) => updateLocationFilter({ city: e.target.value })}
+              aria-label="Cidade"
+              className="px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">Todas as cidades</option>
+              {stateCities(locationFilter.uf).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          )}
 
           <div className="flex gap-2">
             {ALL_MODES.map((mode) => {
